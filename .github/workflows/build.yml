@@ -1,0 +1,58 @@
+name: Compilar GodModeMenu.asi
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - name: Descargar mi codigo
+        uses: actions/checkout@v4
+
+      - name: Descargar el SDK de zolika1351
+        shell: pwsh
+        run: |
+          git clone --depth 1 https://github.com/zolika1351/iv-sdk.git sdk
+          New-Item -ItemType Directory -Force sdk/examples/GodModeMenu/source | Out-Null
+          Copy-Item dllmain.cpp sdk/examples/GodModeMenu/source/dllmain.cpp
+          Copy-Item -Recurse sdk/examples/PoolsExample/build sdk/examples/GodModeMenu/build
+
+      - name: Preparar el entorno de Visual Studio (x86)
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+
+      - name: Descargar d3dx9 (headers y libs) desde NuGet
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://www.nuget.org/api/v2/package/Microsoft.DXSDK.D3DX" -OutFile d3dx.zip
+          Expand-Archive d3dx.zip -DestinationPath d3dx
+          $hdr = Get-ChildItem d3dx -Recurse -Filter d3dx9.h | Select-Object -First 1
+          if (-not $hdr) { throw "No se encontro d3dx9.h en el paquete de NuGet" }
+          $lib = Get-ChildItem d3dx -Recurse -Filter d3dx9.lib | Where-Object { $_.FullName -match 'x86' } | Select-Object -First 1
+          if (-not $lib) { throw "No se encontro d3dx9.lib (x86) en el paquete de NuGet" }
+          Write-Host "Headers: $($hdr.DirectoryName)"
+          Write-Host "Libs:    $($lib.DirectoryName)"
+          "INCLUDE=$($hdr.DirectoryName);$env:INCLUDE" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "LIB=$($lib.DirectoryName);$env:LIB" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Compilar
+        shell: pwsh
+        run: |
+          msbuild sdk/examples/GodModeMenu/build/IVSDKPlugin.sln /p:Configuration=Release /p:Platform=Win32 /p:PlatformToolset=v143 /p:UseEnv=true /m
+
+      - name: Renombrar a GodModeMenu.asi
+        shell: pwsh
+        run: |
+          $asi = Get-ChildItem sdk/examples/GodModeMenu -Recurse -Filter *.asi | Select-Object -First 1
+          if (-not $asi) { throw "No se genero ningun .asi" }
+          Copy-Item $asi.FullName GodModeMenu.asi
+
+      - name: Subir el resultado
+        uses: actions/upload-artifact@v4
+        with:
+          name: GodModeMenu-asi
+          path: GodModeMenu.asi
