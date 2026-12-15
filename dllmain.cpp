@@ -13,9 +13,35 @@
 #include <algorithm>
 #include <cstdio>
 #include <cmath>
+#include <cstdarg>
+#include <cstring>
 
 namespace
 {
+	// ---- log de diagnostico: se escribe GodModeMenu.log en la carpeta del juego ----
+	void Log(const char* fmt, ...)
+	{
+		static char path[MAX_PATH] = {};
+		if (!path[0])
+		{
+			GetModuleFileNameA(NULL, path, MAX_PATH);
+			char* slash = strrchr(path, '\\');
+			if (slash) *(slash + 1) = 0;
+			strcat_s(path, "GodModeMenu.log");
+		}
+		FILE* f = NULL;
+		if (fopen_s(&f, path, "a") != 0 || !f) return;
+		SYSTEMTIME t;
+		GetLocalTime(&t);
+		fprintf(f, "[%02d:%02d:%02d] ", t.wHour, t.wMinute, t.wSecond);
+		va_list ap;
+		va_start(ap, fmt);
+		vfprintf(f, fmt, ap);
+		va_end(ap);
+		fprintf(f, "\n");
+		fclose(f);
+	}
+
 	enum EntryKind { KIND_SELF, KIND_NET, KIND_PED, KIND_REMOVE_ALL };
 
 	struct Entry
@@ -229,6 +255,9 @@ namespace
 		if ((int)nearby.size() > MAX_NEARBY) nearby.resize(MAX_NEARBY);
 		for (auto& e : nearby) entries.push_back(e);
 
+		Log("Rescan: jugadores de red=%d, peds cercanos=%d, IS_NETWORK_GAME_RUNNING=%d",
+			(int)netHandles.size(), (int)nearby.size(), (int)Scripting::IS_NETWORK_GAME_RUNNING());
+
 		Entry rem = {};
 		rem.kind = KIND_REMOVE_ALL; rem.handle = 0; rem.netIndex = -1;
 		snprintf(rem.label, sizeof(rem.label), ">> Quitar god mode a todos <<");
@@ -303,13 +332,26 @@ namespace
 	{
 		bool focus = GameHasFocus();
 
+		static int ticks = 0;
+		if (ticks == 0 || ticks == 600 || ticks % 6000 == 0)
+			Log("ProcessGodMenu corriendo (frame %d, foco=%d)", ticks, (int)focus);
+		ticks++;
+
+		static bool loggedNoFocus = false;
+		if (!focus && !loggedNoFocus && (GetAsyncKeyState(VK_F9) & 0x8000))
+		{
+			Log("F9 apretada pero la ventana del juego no tiene el foco");
+			loggedNoFocus = true;
+		}
+
 		bool f9 = KeyPressed(VK_F9, focus);
+		if (KeyPressed(VK_INSERT, focus)) f9 = true; // Insert tambien abre/cierra el menu
 		bool up = KeyPressed(VK_UP, focus);
 		bool down = KeyPressed(VK_DOWN, focus);
 		bool enter = KeyPressed(VK_RETURN, focus);
 		bool back = KeyPressed(VK_BACK, focus);
 
-		if (f9) { menuOpen = !menuOpen; scanCounter = 1000; }
+		if (f9) { menuOpen = !menuOpen; scanCounter = 1000; Log("Tecla del menu detectada, menuOpen=%d", (int)menuOpen); }
 		if (back && menuOpen) menuOpen = false;
 
 		// reaplica el god mode todos los frames para que no se pierda
@@ -343,5 +385,6 @@ namespace
 // se ejecuta despues de iniciar el SDK: aca se agregan hooks y eventos
 void plugin::gameStartupEvent()
 {
+	Log("Plugin cargado (gameStartupEvent)");
 	plugin::processScriptsEvent::Add(ProcessGodMenu);
 }
